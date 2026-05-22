@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>nexojournal</title>
+    <link rel="stylesheet" href="style.css">
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+
+    <div class="login-screen" id="loginScreen">
+        <h1>nexojournal.</h1>
+        <div class="input-group">
+            <label>EMAIL</label>
+            <input type="email" id="loginEmail" placeholder="your@email.com">
+        </div>
+        <div class="input-group">
+            <label>PASSWORD</label>
+            <input type="password" id="loginPass" placeholder="••••••••">
+        </div>
+        <button onclick="handleLogin()">Sign In</button>
+        <button class="btn-secondary" onclick="handleSignUp()">Create Account</button>
+    </div>
+
+    <div class="dashboard" id="dashboardScreen">
+        <header>
+            <div class="logo">nexojournal.</div>
+            <div style="display: flex; gap: 1.5rem; align-items: center;">
+                <div id="totalPnL" style="font-weight: bold; font-size: 1.1rem;">PnL: $0.00</div>
+                <button onclick="handleSignOut()" class="btn-secondary" style="margin: 0; padding: 0.5rem 1rem; font-size: 0.8rem;">Sign Out</button>
+            </div>
+        </header>
+
+        <div class="card">
+            <h2>Prop Firm Monitor</h2>
+            <div class="input-group">
+                <label>Account Balance</label>
+                <input type="text" id="equity" placeholder="$10,000.00" oninput="calculateRisk()">
+            </div>
+            <div class="input-group">
+                <label>Max drawdown threshold</label>
+                <input type="text" id="limit" placeholder="$9,500.00" oninput="calculateRisk()">
+            </div>
+            
+            <div class="risk-result">
+                <label>Daily Drawdown Remaining</label>
+                <div class="risk-value" id="riskValue">$0.00</div>
+            </div>
+        </div>
+
+        <div class="card">
+            <h2>Trade Journal</h2>
+            <div style="display: flex; gap: 1rem;">
+                <div class="input-group" style="flex: 1;">
+                    <label>Asset</label>
+                    <input type="text" id="asset" placeholder="BTC">
+                </div>
+                <div class="input-group" style="flex: 1;">
+                    <label>Profit / Loss</label>
+                    <input type="number" id="pnl" placeholder="100.00">
+                </div>
+            </div>
+            <button onclick="addTrade()">Record Trade</button>
+
+            <div class="table-container">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Asset</th>
+                            <th>Result</th>
+                        </tr>
+                    </thead>
+                    <tbody id="tradeLog"></tbody>
+                </table>
+            </div>
+            <button class="btn-secondary" onclick="clearJournal()">Clear History</button>
+        </div>
+    </div>
+
+<script>
+    
+    const SUPABASE_URL = "https://uaxdaiegpbqnpiuuyksw.supabase.co"; 
+    const SUPABASE_ANON_KEY = "sb_publishable_HHJ0EzIJaVC2ZGBaMPTT3Q_DDNtvyZn"; 
+    
+    const supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+    let currentUser = null;
+
+
+    async function checkPremiumStatus() {
+        const { data: { user } } = await supabaseClient.auth.getUser();
+        if (!user) return;
+
+        const urlParams = new URLSearchParams(window.location.search);
+        const secretToken = "nx_9j2f8slq019ad7f82km"; // secret token
+        const paywall = document.getElementById('paywall-screen');
+        const dashboard = document.getElementById('dashboardScreen');
+
+        
+        if (urlParams.get('auth_token') === secretToken) {
+            console.log("Upgrading user");
+            
+            
+            const { error } = await supabaseClient
+                .from('profiles')
+                .update({ is_premium: true })
+                .eq('id', user.id);
+
+            if (error) {
+                console.error("Could not update premium status:", error.message);
+            } else {
+                console.log("updated successfully");
+            }
+
+            
+            window.history.replaceState({}, document.title, window.location.pathname);
+            
+            
+            if (dashboard) dashboard.style.display = 'grid';
+            if (paywall) paywall.style.display = 'none';
+            
+            alert("Thank you for your purchase! Your premium account is now activated.");
+            return; 
+        }
+
+        
+        const { data: profile, error: profileError } = await supabaseClient
+            .from('profiles')
+            .select('is_premium')
+            .eq('id', user.id)
+            .single();
+
+        if (profileError) {
+            console.error("Error fetching profile status:", profileError.message);
+        }
+
+        if (profile && profile.is_premium === true) {
+            console.log("User IS premium. Showing dashboard.");
+            if (dashboard) dashboard.style.display = 'grid';
+            if (paywall) paywall.style.display = 'none';
+        } else {
+            console.log("User is NOT premium. Showing paywall.");
+            if (dashboard) dashboard.style.display = 'none';
+            if (paywall) paywall.style.display = 'flex';
+        }
+    }
+
+    // --- STARTUP ---
+    window.onload = async () => {
+        const { data: { session } } = await supabaseClient.auth.getSession();
+        if (session) {
+            currentUser = session.user;
+            showDashboard();
+            
+            await checkPremiumStatus(); 
+        }
+    };
+
+    // --- AUTHENTICATION ---
+    async function handleLogin() {
+        const email = document.getElementById('loginEmail').value.trim();
+        const pass = document.getElementById('loginPass').value.trim();
+
+        if (!email || !pass) return alert("Fill in email and password");
+
+        const { data, error } = await supabaseClient.auth.signInWithPassword({ email, password: pass });
+
+        if (error) {
+            alert(error.message);
+        } else {
+            currentUser = data.user;
+            showDashboard();
+            await checkPremiumStatus(); 
+        }
+    }
+
+    async function handleSignUp() {
+        const email = document.getElementById('loginEmail').value.trim();
+        const pass = document.getElementById('loginPass').value.trim();
+
+        if (!email || !pass) return alert("Fill in both email and password");
+
+        const { data, error } = await supabaseClient.auth.signUp({ 
+            email, 
+            password: pass 
+        });
+        
+        if (error) {
+            alert(error.message);
+            return;
+        }
+
+        
+        if (data.user) {
+            const { error: profileError } = await supabaseClient
+                .from('profiles')
+                .insert([{ 
+                    id: data.user.id,      
+                    is_premium: false      
+                }]);
+
+            if (profileError) {
+                console.error("Could not create profile:", profileError.message);
+            } else {
+                alert("Account created! Please sign in.");
+            }
+        }
+    }
+
+    async function handleSignOut() {
+        await supabaseClient.auth.signOut();
+        location.reload();
+    }
+
+    function showDashboard() {
+        document.getElementById('loginScreen').style.display = 'none';
+        document.getElementById('dashboardScreen').style.display = 'grid';
+        fetchTrades(); 
+    }
+
+    
+    function clean(val) { return parseFloat(val.replace(/[\$,\s]/g, '')) || 0; }
+
+    function calculateRisk() {
+        const equity = clean(document.getElementById('equity').value);
+        const limit = clean(document.getElementById('limit').value);
+        const diff = equity - limit;
+        const display = document.getElementById('riskValue');
+        display.innerText = "$" + (diff > 0 ? diff.toLocaleString('en-US', {minimumFractionDigits: 2}) : "0.00");
+    }
+
+    async function fetchTrades() {
+        if (!currentUser) return;
+        const { data, error } = await supabaseClient
+            .from('trades')
+            .select('*')
+            .eq('user_id', currentUser.id)
+            .order('created_at', { ascending: false });
+        if (error) console.error(error);
+        else renderTrades(data);
+    }
+
+    async function addTrade() {
+        const asset = document.getElementById('asset').value.toUpperCase();
+        const pnl = parseFloat(document.getElementById('pnl').value);
+        if (!asset || isNaN(pnl)) return;
+        const { error } = await supabaseClient
+            .from('trades')
+            .insert([{ asset, pnl, user_id: currentUser.id }]);
+        if (error) alert(error.message);
+        else {
+            document.getElementById('asset').value = '';
+            document.getElementById('pnl').value = '';
+            fetchTrades();
+        }
+    }
+
+    function renderTrades(tradesList) {
+        const log = document.getElementById('tradeLog');
+        const pnlDisplay = document.getElementById('totalPnL');
+        log.innerHTML = '';
+        let total = 0;
+        tradesList.forEach(t => {
+            total += t.pnl;
+            log.innerHTML += `<tr><td>${t.asset}</td><td>${t.pnl >= 0 ? '+' : ''}$${t.pnl.toFixed(2)}</td></tr>`;
+        });
+        pnlDisplay.innerText = `PnL: ${total >= 0 ? '+' : ''}$${total.toFixed(2)}`;
+    }
+
+    async function clearJournal() {
+        if(confirm("Delete all trades?")) {
+            const { error } = await supabaseClient.from('trades').delete().eq('user_id', currentUser.id);
+            if (error) alert(error.message);
+            else fetchTrades();
+        }
+    }
+</script>
+
+
+
+</script>
+
+<div id="paywall-screen" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: #090a0f; color: #f8fafc; z-index: 9999; flex-direction: column; align-items: center; justify-content: center; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
+    <div style="text-align: center; max-width: 400px; padding: 40px; border: 1px solid #222633; border-radius: 8px; background: #12141c; box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4);">
+        <h1 style="margin-top: 0; font-size: 1.75rem; font-weight: 700; letter-spacing: -0.05rem;">NexoJournal Premium</h1>
+        <p style="color: #64748b; font-size: 0.9rem; margin-bottom: 15px; font-weight: 600; line-height: 1.4;">A one-time payment for access to log and analyze your trades.</p>
+        <p style="color: #64748b; font-size: 0.9rem; margin-bottom: 30px; font-weight: 600; line-height: 1.4;">Once your payment is processed, your premium access will be unlocked instantly.</p>
+        
+        <a href="DIN_STRIPE_LÄNK" target="_blank" style="display: block; width: 100%; padding: 12px; background: #94a3b8; color: #090a0f; text-decoration: none; border-radius: 6px; font-weight: 700; font-size: 0.95rem; transition: background 0.15s ease;" onmouseover="this.style.background='#cbd5e1'" onmouseout="this.style.background='#94a3b8'">
+            Upgrade for $10
+        </a>
+    </div>
+</div>
+
+</body>
+
+<footer class="support">
+    <a href="mailto:anton.sangberg5@gmail.com">Need support? Contact us here</a>
+</footer>
+
+</html>
